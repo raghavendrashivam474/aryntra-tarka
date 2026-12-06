@@ -1,5 +1,4 @@
-﻿
-Runtime Execution & Capability Flow
+﻿# Runtime Execution & Capability Flow
 
 ```mermaid
 flowchart TD

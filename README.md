@@ -243,7 +243,7 @@ Building the **Aryntra** ecosystem—modular, local-first software designed for 
 
 - GitHub: https://github.com/raghavendrashivam474
 - LinkedIn: https://www.linkedin.com/in/raghavendra-singh-2335292ab/
-- Portfolio: https://evolution-portfolio.vercel.app
+- Portfolio: https://raghav.live
 
 ---
 

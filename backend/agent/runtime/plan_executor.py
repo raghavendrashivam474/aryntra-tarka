@@ -163,7 +163,7 @@ class PlanExecutor:
                 logger.warning(
                     "[PlanExecutor] Stopping after step %d ToolError", step_number
                 )
-                continue
+                break
 
             except Exception as exc:
                 elapsed_ms = int((time.monotonic() - t_start) * 1000)

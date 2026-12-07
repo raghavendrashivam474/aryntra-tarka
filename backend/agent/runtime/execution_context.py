@@ -1,11 +1,10 @@
-"""
+﻿"""
 execution_context.py
 
 Layer 5 upgrade:
     ExecutionContext now embeds SharedContext.
     All existing API is completely unchanged.
     New shared_context attribute available to runtime and plugins.
-
     shared_context provides:
         - Namespaced key/value store
         - Typed entity helpers (location, tool results)
@@ -14,6 +13,7 @@ Layer 5 upgrade:
 
 Sprint 3.18/3.19 - Execution Context
 Post-Sprint 3.19 Integration Fix - restored full API surface
+T-MCP-03 - Reconciled API surface (properties, to_dict, summary, LAST_RESULT)
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from backend.runtime.context import SharedContext
 class StepResult:
     """
     Immutable record of a single tool-execution step.
-
     Produced by PlanExecutor after every step attempt (success or failure).
     Consumed by ResponseComposer to build the final LLM prompt and by
     runtime.py to populate ExecutionMetadata.
@@ -64,12 +63,10 @@ class StepResult:
 class ExecutionContext:
     """
     Per-execution container for results, metadata, and variables.
-
     Layer 5: Now embeds SharedContext for cross-plugin data sharing.
 
     One instance is created per user request and passed through the
     entire execution pipeline:
-
         PlanExecutor -> RecoveryEngine -> ResponseComposer
 
     Thread-safety: NOT thread-safe. Each execution run must have its
@@ -109,12 +106,17 @@ class ExecutionContext:
 
     def add_step_result(self, result: StepResult) -> None:
         """
-        Append a StepResult and sync to shared context.
-
+        Append a StepResult and sync to shared context and variable store.
         Successful tool results are automatically published
         to shared_context.tool_results for downstream plugins.
         """
         self.step_results.append(result)
+
+        if result.tool_name:
+            self.tool_results[result.tool_name] = result.structured
+
+        if result.success and result.raw_output:
+            self._variables["LAST_RESULT"] = result.raw_output
 
         # Auto-publish successful tool results to shared context
         if result.success and result.tool_name:
@@ -133,25 +135,51 @@ class ExecutionContext:
         """Return all steps that raised an error."""
         return [s for s in self.step_results if not s.success]
 
+    def has_failures(self) -> bool:
+        """Return True if any step in the plan failed."""
+        return len(self.failed_steps()) > 0
+
+    def last_step(self) -> Optional[StepResult]:
+        """Return the most recently executed step result, or None if empty."""
+        return self.step_results[-1] if self.step_results else None
+
     # ------------------------------------------------------------------
-    # Named variable API
+    # Named variable API & Properties
     # ------------------------------------------------------------------
+
+    @property
+    def variables(self) -> Dict[str, Any]:
+        """Return a copy of all current execution variables."""
+        return dict(self._variables)
 
     def set_variable(self, key: str, value: Any) -> None:
         self._variables[key] = value
 
-    def get_variable(self, key: str) -> Optional[Any]:
-        return self._variables.get(key)
+    def set_variables(self, variables: Dict[str, Any]) -> None:
+        """Bulk update variables."""
+        self._variables.update(variables)
+
+    def get_variable(self, key: str, default: Optional[Any] = None) -> Optional[Any]:
+        return self._variables.get(key, default)
 
     def has_variable(self, key: str) -> bool:
         return key in self._variables
 
     # ------------------------------------------------------------------
-    # Metadata API
+    # Metadata API & Properties
     # ------------------------------------------------------------------
+
+    @property
+    def metadata(self) -> Dict[str, Any]:
+        """Return a copy of all current execution metadata."""
+        return dict(self._metadata)
 
     def set_metadata(self, key: str, value: Any) -> None:
         self._metadata[key] = value
+
+    def set_meta(self, key: str, value: Any) -> None:
+        """Alias for set_metadata."""
+        self.set_metadata(key, value)
 
     def get_metadata(self, key: str) -> Optional[Any]:
         return self._metadata.get(key)
@@ -173,18 +201,50 @@ class ExecutionContext:
         return dict(self._results)
 
     # ------------------------------------------------------------------
+    # Serialisation and Summary
+    # ------------------------------------------------------------------
+
+    def summary(self) -> Dict[str, Any]:
+        """Return a summary of current execution state."""
+        return {
+            "user_message": self.user_message,
+            "total_steps": len(self.step_results),
+            "successful_steps": len(self.successful_steps()),
+            "failed_steps": len(self.failed_steps()),
+            "has_failures": self.has_failures(),
+            "variables": dict(self._variables),
+            "metadata": dict(self._metadata),
+            "variables_count": len(self._variables),
+            "metadata_count": len(self._metadata),
+        }
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize context snapshot to a dictionary."""
+        return {
+            "user_message": self.user_message,
+            "variables": dict(self._variables),
+            "metadata": dict(self._metadata),
+            "tool_results": list(self.tool_results.keys()),
+            "steps_completed": len(self.successful_steps()),
+            "steps_failed": len(self.failed_steps()),
+            "total_steps": len(self.step_results),
+        }
+
+    # ------------------------------------------------------------------
     # Convenience
     # ------------------------------------------------------------------
 
     def clear(self) -> None:
-        """Reset all state. Useful for testing."""
+        """Reset execution state while preserving initial user message."""
         self.step_results.clear()
         self.tool_results.clear()
         self._variables.clear()
         self._metadata.clear()
         self._results.clear()
-        self.user_message = ""
-        self.shared = SharedContext()
+        self.shared = SharedContext(
+            request_id=str(uuid.uuid4()),
+            user_query=self.user_message,
+        )
 
     def __repr__(self) -> str:
         return (
@@ -195,3 +255,4 @@ class ExecutionContext:
             f"failed={len(self.failed_steps())}, "
             f"shared={self.shared!r})"
         )
+

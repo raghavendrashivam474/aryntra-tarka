@@ -1,4 +1,4 @@
-﻿"""
+"""
 intelligent_planner.py
 ======================
 Sprint 3.15.1 — Planner Stabilization
@@ -36,6 +36,16 @@ Constraints
 """
 
 from __future__ import annotations
+import warnings
+
+warnings.warn(
+    "backend.planner.intelligent_planner is deprecated and will be removed in Phase 2 (T-MCP-04). "
+    "Use backend.agent.planner.hybrid_planner.HybridPlanner instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
+from backend.agent.planner.hybrid_planner import HybridPlanner
 
 import json
 import logging

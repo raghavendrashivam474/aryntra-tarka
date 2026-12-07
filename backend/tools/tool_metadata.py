@@ -1,7 +1,17 @@
-﻿"""
+"""
 Tool Metadata Schema
 Sprint 3.15 - Dynamic Tool Awareness
 """
+import warnings
+
+warnings.warn(
+    "backend.tools.tool_metadata is deprecated and will be removed in Phase 2 (T-MCP-04). "
+    "Use backend.agent.tools.base.ToolDescriptor instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
+from backend.agent.tools.base import ToolDescriptor, RiskLevel
 from dataclasses import dataclass, field, asdict
 from typing import List, Dict, Any, Optional
 

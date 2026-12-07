@@ -1,12 +1,25 @@
-﻿"""
-Tool Registry - Sprint 3.15
-Dynamic tool discovery with rich metadata.
+﻿# coding: utf-8
 """
-from typing import Dict, List, Optional
+backend/tools/tool_registry.py
+DEPRECATED: Phase 1 Deprecation Shim (T-MCP-02 / ADR-0006).
+Use backend.agent.tools.registry.ToolRegistry instead.
+Scheduled for removal in Phase 2 (T-MCP-04).
+"""
+import warnings
+from typing import Dict, List, Optional, Any
+
+warnings.warn(
+    "backend.tools.tool_registry is deprecated and will be removed in Phase 2 (T-MCP-04). "
+    "Use backend.agent.tools.registry.ToolRegistry instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
+from backend.agent.tools.registry import ToolRegistry as AuthoritativeToolRegistry
 from .tool_metadata import ToolMetadata, ToolParameter
 
 
-class ToolRegistry:
+class LegacyToolRegistry:
     def __init__(self):
         self._tools: Dict[str, ToolMetadata] = {}
         self._register_defaults()
@@ -28,7 +41,9 @@ class ToolRegistry:
         blocks = [t.to_prompt_block() for t in self.all()]
         return "\n\n".join(blocks)
 
-    # ---------------------------------------------------------
+    def is_registered_tool(self, name: str) -> bool:
+        return name.lower() in self._tools
+
     def _register_defaults(self):
         self.register(ToolMetadata(
             name="calculator",
@@ -54,7 +69,6 @@ class ToolRegistry:
             priority=95,
             category="math",
         ))
-
         self.register(ToolMetadata(
             name="weather",
             description="Retrieve current weather for a location.",
@@ -76,7 +90,6 @@ class ToolRegistry:
             priority=90,
             category="realtime",
         ))
-
         self.register(ToolMetadata(
             name="search",
             description="Search the web for current information.",
@@ -95,7 +108,6 @@ class ToolRegistry:
             priority=85,
             category="realtime",
         ))
-
         self.register(ToolMetadata(
             name="datetime",
             description="Get current date and time.",
@@ -110,7 +122,6 @@ class ToolRegistry:
             priority=80,
             category="realtime",
         ))
-
         self.register(ToolMetadata(
             name="filesystem",
             description="Read or list local files.",
@@ -124,7 +135,6 @@ class ToolRegistry:
             priority=75,
             category="system",
         ))
-
         self.register(ToolMetadata(
             name="clipboard",
             description="Read or write the system clipboard.",
@@ -140,7 +150,6 @@ class ToolRegistry:
             priority=70,
             category="system",
         ))
-
         self.register(ToolMetadata(
             name="password_generator",
             description="Generate secure passwords.",
@@ -157,7 +166,6 @@ class ToolRegistry:
             priority=65,
             category="utility",
         ))
-
         self.register(ToolMetadata(
             name="system_info",
             description="Get information about the host system.",
@@ -171,11 +179,46 @@ class ToolRegistry:
         ))
 
 
+class ToolRegistry(AuthoritativeToolRegistry):
+    """
+    Deprecated ToolRegistry shim inheriting from Authoritative ToolRegistry
+    and providing legacy metadata access methods for backward compatibility.
+    """
+    def __init__(self):
+        super().__init__()
+        self._legacy = LegacyToolRegistry()
+
+    def to_prompt(self) -> str:
+        return self._legacy.to_prompt()
+
+    def all(self) -> List[ToolMetadata]:
+        return self._legacy.all()
+
+    def names(self) -> List[str]:
+        return self._legacy.names()
+
+    def is_registered_tool(self, name: str) -> bool:
+        return self._legacy.is_registered_tool(name)
+
+    def get(self, name: str) -> Optional[Any]:
+        leg = self._legacy.get(name)
+        if leg is not None:
+            return leg
+        try:
+            return super().get(name)
+        except Exception:
+            return None
+
+
 # Singleton
 _registry: Optional[ToolRegistry] = None
+
 
 def get_registry() -> ToolRegistry:
     global _registry
     if _registry is None:
         _registry = ToolRegistry()
     return _registry
+
+
+__all__ = ["ToolRegistry", "LegacyToolRegistry", "get_registry", "AuthoritativeToolRegistry"]

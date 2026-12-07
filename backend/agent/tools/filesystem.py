@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.utils.logger import get_logger
-from backend.agent.tools.base import BaseTool, ToolError
+from backend.agent.tools.base import BaseTool, ToolError, RiskLevel, ToolDescriptor
 
 logger = get_logger(__name__)
 
@@ -36,6 +36,28 @@ class FileSystemTool(BaseTool):
         return (
             "Lists files and directories. "
             "Accepts an optional 'path' argument (default: current directory)."
+        )
+
+    risk_level = RiskLevel.READ_ONLY
+    timeout_seconds = 10.0
+
+    def get_schema(self) -> ToolDescriptor:
+        return ToolDescriptor(
+            name=self.name,
+            description=self.description,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path relative to project root (default: '.').",
+                        "default": ".",
+                    }
+                },
+                "required": [],
+            },
+            risk_level=self.risk_level,
+            timeout_seconds=self.timeout_seconds,
         )
 
     def execute(self, path: str = ".", **kwargs: Any) -> str:

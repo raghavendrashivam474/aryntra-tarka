@@ -15,7 +15,7 @@ beyond awaiting execute_structured().
 
 from typing import Any
 
-from backend.agent.tools.base import BaseTool, ToolError
+from backend.agent.tools.base import BaseTool, ToolError, RiskLevel, ToolDescriptor
 from backend.runtime.plugins.base import PluginBase
 from backend.utils.logger import get_logger
 
@@ -45,6 +45,20 @@ class PluginAdapter(BaseTool):
     @property
     def description(self) -> str:
         return self._plugin.description
+
+    def get_schema(self) -> ToolDescriptor:
+        params = getattr(self._plugin, "input_schema", None) or {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        }
+        return ToolDescriptor(
+            name=self.name,
+            description=self.description,
+            parameters=params,
+            risk_level=self.risk_level,
+            timeout_seconds=self.timeout_seconds,
+        )
 
     async def execute(self, **kwargs: Any) -> str:
         if not self._plugin.health_check():

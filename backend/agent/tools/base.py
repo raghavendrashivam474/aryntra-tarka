@@ -2,27 +2,48 @@
 agent/tools/base.py
 Abstract base class for all agent tools.
 
-Every tool must expose:
-  name        – unique identifier used by the registry.
-  description – human-readable description used by the planner.
-  execute()   – the actual logic.
-
-Note: execute() is synchronous by design for Sprint 2.
-All tools in this sprint perform local, CPU-bound operations
-(arithmetic, datetime, filesystem listing) that do not require async.
-Async tools can be introduced in a future sprint.
+T-MCP-02 (ADR-0002 / ADR-0009):
+  Extended with JSON Schema Draft 7 ToolDescriptor, RiskLevel,
+  and get_schema() for LLM tool calling and MCP compatibility.
 """
-
 from abc import ABC, abstractmethod
-from typing import Any
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Optional
+
+
+class RiskLevel(str, Enum):
+    """Capability risk classification tier per ADR-0009."""
+    READ_ONLY = "read_only"
+    LOW_RISK = "low_risk"
+    HIGH_RISK = "high_risk"
+    CRITICAL = "critical"
+
+
+@dataclass
+class ToolDescriptor:
+    """
+    Machine-readable capability descriptor adhering to JSON Schema Draft 7.
+    Compatible with MCP tools/list input schemas and LLM function calling.
+    """
+    name: str
+    description: str
+    parameters: dict[str, Any] = field(default_factory=lambda: {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    })
+    risk_level: RiskLevel = RiskLevel.LOW_RISK
+    timeout_seconds: float = 30.0
 
 
 class BaseTool(ABC):
     """
     Abstract tool interface.
-
     Subclass this to add any capability to the agent.
     """
+    risk_level: RiskLevel = RiskLevel.LOW_RISK
+    timeout_seconds: float = 30.0
 
     @property
     @abstractmethod
@@ -40,17 +61,32 @@ class BaseTool(ABC):
     def execute(self, **kwargs: Any) -> str:
         """
         Run the tool and return a plain-text result.
-
         Args:
             **kwargs: Tool-specific parameters.
-
         Returns:
             Result as a string, ready to be included in a prompt.
-
         Raises:
             ToolError: If execution fails.
         """
         ...
+
+    def get_schema(self) -> ToolDescriptor:
+        """
+        Returns JSON Schema Draft 7 descriptor for LLM tool calling & MCP.
+        Default implementation exposes an empty object schema.
+        Override in subclasses to provide specific parameter schemas.
+        """
+        return ToolDescriptor(
+            name=self.name,
+            description=self.description,
+            parameters={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+            risk_level=self.risk_level,
+            timeout_seconds=self.timeout_seconds,
+        )
 
 
 class ToolError(Exception):

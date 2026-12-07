@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from backend.utils.logger import get_logger
-from backend.agent.tools.base import BaseTool
+from backend.agent.tools.base import BaseTool, RiskLevel, ToolDescriptor
 
 logger = get_logger(__name__)
 
@@ -30,6 +30,22 @@ class DateTimeTool(BaseTool):
     @property
     def description(self) -> str:
         return "Returns the current date, time, day of the week, and year."
+
+    risk_level = RiskLevel.READ_ONLY
+    timeout_seconds = 5.0
+
+    def get_schema(self) -> ToolDescriptor:
+        return ToolDescriptor(
+            name=self.name,
+            description=self.description,
+            parameters={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+            risk_level=self.risk_level,
+            timeout_seconds=self.timeout_seconds,
+        )
 
     def execute(self, **kwargs: Any) -> str:
         """

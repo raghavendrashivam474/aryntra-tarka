@@ -16,7 +16,7 @@ import re
 from typing import Any
 
 from backend.utils.logger import get_logger
-from backend.agent.tools.base import BaseTool, ToolError
+from backend.agent.tools.base import BaseTool, ToolError, RiskLevel, ToolDescriptor
 
 logger = get_logger(__name__)
 
@@ -138,6 +138,27 @@ class CalculatorTool(BaseTool):
             "Evaluates arithmetic expressions. "
             "Supports +, -, *, /, //, %, **, ^, sqrt(), abs(), "
             "round(), floor(), ceil() and parentheses."
+        )
+
+    risk_level = RiskLevel.READ_ONLY
+    timeout_seconds = 10.0
+
+    def get_schema(self) -> ToolDescriptor:
+        return ToolDescriptor(
+            name=self.name,
+            description=self.description,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "expression": {
+                        "type": "string",
+                        "description": "Mathematical expression to evaluate (e.g. '1847 * 293', 'sqrt(144)').",
+                    }
+                },
+                "required": ["expression"],
+            },
+            risk_level=self.risk_level,
+            timeout_seconds=self.timeout_seconds,
         )
 
     def _compute(self, expression: str) -> tuple[float, str, str]:

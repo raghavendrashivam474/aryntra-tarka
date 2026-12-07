@@ -1,0 +1,22 @@
+﻿{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\ragha\\Documents"],
+      "env": {},
+      "disabled": true,
+      "trust_level": "user-trusted",
+      "autoApprove": ["read_file", "list_directory"]
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "disabled": true,
+      "trust_level": "unverified",
+      "autoApprove": []
+    }
+  }
+}

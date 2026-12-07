@@ -649,20 +649,22 @@ class TestOrchestrationIntegration:
 
 class TestToolRegistryStructured:
 
-    def test_datetime_returns_structured_dict(self):
+    @pytest.mark.asyncio
+    async def test_datetime_returns_structured_dict(self):
         registry = ToolRegistry()
         registry.register(DateTimeTool())
-        result = registry.execute_structured("datetime")
+        result = await registry.execute_structured("datetime")
         assert isinstance(result, dict)
         assert "hour" in result
         assert "minute" in result
         assert "second" in result
         assert "time" in result
 
-    def test_calculator_fallback_wraps_string(self):
+    @pytest.mark.asyncio
+    async def test_calculator_fallback_wraps_string(self):
         registry = ToolRegistry()
         registry.register(CalculatorTool())
-        result = registry.execute_structured("calculator", expression="2 + 2")
+        result = await registry.execute_structured("calculator", expression="2 + 2")
         assert isinstance(result, dict)
         assert "result" in result or "formatted" in result
 
@@ -672,8 +674,10 @@ class TestToolRegistryStructured:
         assert registry.has_tool("calculator") is True
         assert registry.has_tool("nonexistent") is False
 
-    def test_execute_structured_missing_tool_raises(self):
+    @pytest.mark.asyncio
+    async def test_execute_structured_missing_tool_raises(self):
         registry = ToolRegistry()
         with pytest.raises(ToolError):
-            registry.execute_structured("ghost_tool")
+            await registry.execute_structured("ghost_tool")
+
 

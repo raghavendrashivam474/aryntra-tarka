@@ -334,7 +334,9 @@ class Planner:
       5. No tool      - LLM direct
     """
 
-    def __init__(self, plugin_registry=None) -> None:
+    def __init__(self, plugin_registry=None, tool_registry=None) -> None:
+        if plugin_registry is None and tool_registry is not None:
+            plugin_registry = tool_registry
         """
         Args:
             plugin_registry: Optional agent ToolRegistry instance.
@@ -422,3 +424,6 @@ class Planner:
             [s.tool_name for s in steps],
         )
         return plan
+    def create_plan(self, query: str, context: Optional[Any] = None) -> ExecutionPlan:
+        """Alias for plan() to adhere to BasePlanner interface."""
+        return self.plan(query)

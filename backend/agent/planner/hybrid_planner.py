@@ -34,6 +34,24 @@ class BasePlanner(ABC):
         """Generate an ExecutionPlan for a given user query."""
         pass
 
+    def plan(
+        self, query: str, context: Optional[Any] = None
+    ) -> ExecutionPlan:
+        """Synchronous planning entry point."""
+        return self.create_plan(query, context)
+
+    async def aplan(
+        self, query: str, context: Optional[Any] = None
+    ) -> ExecutionPlan:
+        """Asynchronous planning entry point."""
+        return await self.create_plan_async(query, context)
+
+    async def create_plan_async(
+        self, query: str, context: Optional[Any] = None
+    ) -> ExecutionPlan:
+        """Generate an ExecutionPlan asynchronously."""
+        return self.create_plan(query, context)
+
 
 class HybridPlanner(BasePlanner):
     """
@@ -58,6 +76,12 @@ class HybridPlanner(BasePlanner):
     ) -> ExecutionPlan:
         """Alias for create_plan() to maintain runtime compatibility."""
         return self.create_plan(query, context)
+
+    async def aplan(
+        self, query: str, context: Optional[Any] = None
+    ) -> ExecutionPlan:
+        """Alias for create_plan_async() to maintain runtime compatibility."""
+        return await self.create_plan_async(query, context)
 
     def create_plan(
         self, query: str, context: Optional[Any] = None

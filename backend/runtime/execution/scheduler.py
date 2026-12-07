@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import time
 import logging
+import inspect
 from typing import Callable, Awaitable, Optional
 
 from backend.agent.tools.registry import ToolRegistry
@@ -153,14 +154,23 @@ class ExecutionScheduler:
 
         # Tool task — execute via registry
         try:
-            structured = await self._registry.execute_structured(
+            exec_res = self._registry.execute_structured(
                 task.tool_name,
                 **task.parameters,
             )
-            raw_output = structured.get(
-                "formatted",
-                structured.get("result", str(structured)),
-            )
+            if inspect.isawaitable(exec_res):
+                structured = await exec_res
+            else:
+                structured = exec_res
+
+            if isinstance(structured, dict):
+                raw_output = structured.get(
+                    "formatted",
+                    structured.get("result", str(structured)),
+                )
+            else:
+                raw_output = str(structured)
+                structured = {"result": raw_output}
             duration_ms = int((time.monotonic() - start) * 1000)
 
             log.info(

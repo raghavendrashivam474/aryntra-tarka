@@ -203,6 +203,7 @@ async def test_multi_tool_metadata():
         "backend.agent.memory.persistence.ConversationPersistence.save_message",
     ):
         runtime = _make_runtime(plan)
+        runtime.planner.plan.side_effect = [ExecutionPlan(steps=[steps[0]]), ExecutionPlan(steps=[steps[1]])]
         response, metadata = await runtime.process(
             "Calculate and tell me the time", session_id="test-3"
         )

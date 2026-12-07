@@ -25,7 +25,13 @@ from backend.agent.memory.persistence import ConversationPersistence
 from backend.agent.schemas.chat import ExecutionEvent, ExecutionMetadata
 from backend.agent.runtime.execution_context import ExecutionContext, StepResult
 from backend.agent.runtime.plan_executor import PlanExecutor
-from backend.agent.runtime.response_composer import ResponseComposer
+from backend.agent.runtime.response_composer import (
+    ResponseComposer,
+    _PROMPT_DIRECT_CONVERSATIONAL as _PROMPT_DIRECT_NO_HISTORY,
+    _PROMPT_DIRECT_WITH_HISTORY,
+    _PROMPT_SINGLE_TOOL as _PROMPT_WITH_TOOL,
+    _PROMPT_MULTI_TOOL,
+)
 from backend.planner.goal_decomposer import GoalDecomposer
 from backend.planner.models.goal import Goal
 from backend.runtime.execution import (
@@ -352,7 +358,7 @@ class AgentRuntime:
         ConversationPersistence.save_message(session_id, "assistant", response)
         session_memory.add_assistant_message(response)
 
-        tools_used = [s.tool_name for s in context.successful_steps()]
+        tools_used = [s.tool_name for s in context.successful_steps() if s.tool_name]
         metadata   = ExecutionMetadata(
             tools_used=      tools_used,
             tool_count=      len(tools_used),
@@ -451,7 +457,7 @@ class AgentRuntime:
         ConversationPersistence.save_message(session_id, "assistant", full_response)
         session_memory.add_assistant_message(full_response)
 
-        tools_used = [s.tool_name for s in context.successful_steps()]
+        tools_used = [s.tool_name for s in context.successful_steps() if s.tool_name]
         metadata   = ExecutionMetadata(
             tools_used=      tools_used,
             tool_count=      len(tools_used),

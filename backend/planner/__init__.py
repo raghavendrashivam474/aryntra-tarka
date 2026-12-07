@@ -2,17 +2,14 @@
 backend.planner
 ===============
 Intelligent planning layer for Tarka.
-
-Public surface:
-    IntelligentPlanner      - main planner class
-    ExecutionPlan           - typed plan returned by the planner
-    PlanStep                - single step within a plan
-    build_planner_system_prompt - dynamic prompt generator
+T-MCP-04 (ADR-0006):
+    Uses PEP 562 lazy __getattr__ for deprecated IntelligentPlanner so active
+    subpackages (goal_decomposer, models, normalizers) do not trigger
+    DeprecationWarning on package import.
 """
-
-from backend.planner.intelligent_planner    import IntelligentPlanner
-from backend.planner.execution_plan         import ExecutionPlan, PlanStep
-from backend.planner.prompt_builder         import build_planner_system_prompt
+from typing import Any
+from backend.planner.execution_plan import ExecutionPlan, PlanStep
+from backend.planner.prompt_builder import build_planner_system_prompt
 
 __all__ = [
     "IntelligentPlanner",
@@ -20,3 +17,10 @@ __all__ = [
     "PlanStep",
     "build_planner_system_prompt",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "IntelligentPlanner":
+        from backend.planner.intelligent_planner import IntelligentPlanner
+        return IntelligentPlanner
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

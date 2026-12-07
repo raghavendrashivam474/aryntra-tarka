@@ -12,7 +12,7 @@ from typing import List, Dict, Any, Optional
 import json
 import re
 
-from tools.tool_registry import get_registry
+from backend.planner.tool_metadata import get_tools_sorted_by_priority
 from .expression_normalizer import ExpressionNormalizer
 
 
@@ -44,7 +44,7 @@ class Planner:
     """
 
     def __init__(self, llm=None):
-        self.registry = get_registry()
+        self.registry = None
         self.llm = llm  # optional LLM provider
 
     # ---------------------------------------------------------
@@ -78,7 +78,19 @@ class Planner:
     # System prompt (dynamic)
     # ---------------------------------------------------------
     def build_system_prompt(self) -> str:
-        tools = self.registry.to_prompt()
+        blocks = []
+        for meta in get_tools_sorted_by_priority():
+            lines = [f"### {meta['name']}", f"Purpose: {meta['description']}", ""]
+            if meta.get("use_when"):
+                lines.append("Use When:")
+                for u in meta["use_when"]:
+                    lines.append(f"  - {u}")
+            if meta.get("do_not_use_when"):
+                lines.append("Do Not Use When:")
+                for d in meta["do_not_use_when"]:
+                    lines.append(f"  - {d}")
+            blocks.append("\n".join(lines))
+        tools = "\n\n".join(blocks)
         return f"""You are Tarka's Planner. Produce an execution plan for the user's request.
 
 You have access to the following tools:

@@ -6,17 +6,26 @@ T-MCP-02 (ADR-0002):
     Extended with schema discovery methods (get_tool_schema,
     get_all_tool_schemas, get_schemas_by_names) emitting standard
     JSON Schema Draft 7 ToolDescriptor objects.
-T-MCP-04 (ADR-0003):
-    Added unregister(), validate_input(), and source-aware
-    registration for MCP tool lifecycle management.
+T-MCP-04 (ADR-0003 / ADR-0009):
+    Added unregister(), validate_input(), source-aware registration,
+    and capability risk tier / HITL permission gating.
 """
 import asyncio
-from typing import Any
+from typing import Any, Awaitable, Callable, Optional
 
 from backend.utils.logger import get_logger
-from backend.agent.tools.base import BaseTool, ToolDescriptor, ToolError
+from backend.agent.tools.base import (
+    BaseTool,
+    PermissionDeniedError,
+    RiskLevel,
+    ToolDescriptor,
+    ToolError,
+)
 
 logger = get_logger(__name__)
+
+# Async callback signature: (tool_name, parameters, risk_level) -> bool
+ApprovalCallback = Callable[[str, dict[str, Any], RiskLevel], Awaitable[bool] | bool]
 
 
 class ToolRegistry:
@@ -26,9 +35,86 @@ class ToolRegistry:
     The registry is the single source of truth for tool lookup and capability discovery.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        approval_callback: Optional[ApprovalCallback] = None,
+        enforce_approval: bool = False,
+    ) -> None:
         self._tools: dict[str, BaseTool] = {}
+        self._auto_approved: set[str] = set()
+        self._approval_callback: Optional[ApprovalCallback] = approval_callback
+        self._enforce_approval: bool = enforce_approval
         logger.debug("ToolRegistry initialised")
+
+    # ------------------------------------------------------------------
+    # Permission & HITL configuration (ADR-0009)
+    # ------------------------------------------------------------------
+    def set_approval_callback(
+        self,
+        callback: Optional[ApprovalCallback],
+        enforce: bool = True,
+    ) -> None:
+        """Configure the human-in-the-loop approval callback."""
+        self._approval_callback = callback
+        self._enforce_approval = enforce
+
+    def add_auto_approved(self, tool_name: str) -> None:
+        """Whitelist a tool name for automatic approval."""
+        self._auto_approved.add(tool_name)
+
+    def remove_auto_approved(self, tool_name: str) -> None:
+        """Remove a tool name from the auto-approval whitelist."""
+        self._auto_approved.discard(tool_name)
+
+    def is_auto_approved(self, tool_name: str) -> bool:
+        """Return True if a tool is whitelisted for auto-approval."""
+        return tool_name in self._auto_approved
+
+    async def check_permission(
+        self, name: str, params: dict[str, Any]
+    ) -> bool:
+        """
+        Verify whether a tool is permitted to execute under ADR-0009.
+        - READ_ONLY and LOW_RISK: allowed by default unless CRITICAL/HIGH_RISK.
+        - HIGH_RISK and CRITICAL: require auto-approval or explicit approval_callback
+          when enforce_approval is enabled (or always when callback is set).
+        Raises:
+            PermissionDeniedError: If execution is denied.
+        """
+        tool = self.get(name)
+        schema = tool.get_schema()
+        risk = schema.risk_level
+
+        # Tier 0 (READ_ONLY) is always permitted
+        if risk == RiskLevel.READ_ONLY:
+            return True
+
+        # Tier 1 (LOW_RISK) is permitted unless strict enforcement without whitelist
+        if risk == RiskLevel.LOW_RISK:
+            return True
+
+        # Tier 2 (HIGH_RISK) & Tier 3 (CRITICAL)
+        if name in self._auto_approved and risk != RiskLevel.CRITICAL:
+            logger.info("Tool '%s' (risk=%s) auto-approved", name, risk.value)
+            return True
+
+        if self._approval_callback is not None:
+            decision = self._approval_callback(name, params, risk)
+            if asyncio.iscoroutine(decision):
+                decision = await decision
+            if not decision:
+                raise PermissionDeniedError(
+                    f"Permission denied for tool '{name}' (risk={risk.value})"
+                )
+            return True
+
+        if self._enforce_approval or schema.source.startswith("mcp:"):
+            raise PermissionDeniedError(
+                f"Tool '{name}' has risk level '{risk.value}' and requires "
+                "explicit human approval before execution."
+            )
+
+        return True
 
     # ------------------------------------------------------------------
     # Registration
@@ -48,20 +134,18 @@ class ToolRegistry:
         """
         Remove a tool from the registry by name.
         Returns True if the tool was found and removed, False otherwise.
-        Used by MCPClientManager when a server disconnects or
-        a tool is removed from a live MCP server.
         """
         if name not in self._tools:
             logger.warning("Cannot unregister unknown tool: '%s'", name)
             return False
         del self._tools[name]
+        self._auto_approved.discard(name)
         logger.info("Tool unregistered: '%s'", name)
         return True
 
     def unregister_by_source(self, source_prefix: str) -> int:
         """
         Remove all tools whose descriptor source starts with the given prefix.
-        Useful for cleaning up all tools from a disconnected MCP server.
         Returns the number of tools removed.
         """
         to_remove = [
@@ -70,6 +154,7 @@ class ToolRegistry:
         ]
         for name in to_remove:
             del self._tools[name]
+            self._auto_approved.discard(name)
             logger.info("Tool unregistered (source=%s): '%s'", source_prefix, name)
         return len(to_remove)
 
@@ -133,7 +218,6 @@ class ToolRegistry:
         """
         Validate parameters against the tool's JSON Schema Draft 7 descriptor.
         Returns a list of validation error strings (empty if valid).
-        Uses basic structural checks without external jsonschema dependency.
         """
         try:
             descriptor = self.get_tool_schema(name)
@@ -145,17 +229,14 @@ class ToolRegistry:
         properties = schema.get("properties", {})
         required = schema.get("required", [])
 
-        # Check required fields
         for req in required:
             if req not in params:
                 errors.append(f"Missing required parameter: '{req}'")
 
-        # Check for unknown parameters
         for key in params:
             if key not in properties:
                 errors.append(f"Unknown parameter: '{key}'")
 
-        # Basic type checks
         for key, value in params.items():
             if key in properties:
                 expected_type = properties[key].get("type")
@@ -180,7 +261,9 @@ class ToolRegistry:
         }
         py_type = type_map.get(expected)
         if py_type is None:
-            return True  # Unknown type — pass through
+            return True
+        if expected in ("integer", "number") and isinstance(value, bool):
+            return False
         return isinstance(value, py_type)
 
     # ------------------------------------------------------------------
@@ -188,14 +271,15 @@ class ToolRegistry:
     # ------------------------------------------------------------------
     async def execute(self, name: str, **kwargs: Any) -> str:
         """
-        Find a tool by name and execute it.
+        Find a tool by name, check permissions, and execute it.
         Supports both sync and async tools transparently.
         Returns:
             Tool output as a string.
         Raises:
-            ToolError: If the tool is not found or execution fails.
+            ToolError / PermissionDeniedError: If not found, denied, or fails.
         """
         tool = self.get(name)
+        await self.check_permission(name, kwargs)
         logger.info("Executing tool: '%s' | params=%s", name, kwargs)
         try:
             result = tool.execute(**kwargs)
@@ -214,14 +298,9 @@ class ToolRegistry:
         """
         Execute a tool and return a structured dict result.
         Supports both sync and async tools transparently.
-        If the tool implements execute_structured(), call it directly.
-        Otherwise fall back to execute() and wrap the string result.
-        Returns:
-            Structured dict always.
-        Raises:
-            ToolError: If the tool is not found or execution fails.
         """
         tool = self.get(name)
+        await self.check_permission(name, kwargs)
         logger.info(
             "Executing tool (structured): '%s' | params=%s", name, kwargs
         )

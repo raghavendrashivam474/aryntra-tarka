@@ -4,9 +4,9 @@ Abstract base class for all agent tools.
 T-MCP-02 (ADR-0002 / ADR-0009):
   Extended with JSON Schema Draft 7 ToolDescriptor, RiskLevel,
   and get_schema() for LLM tool calling and MCP compatibility.
-T-MCP-04 (ADR-0003):
+T-MCP-04 (ADR-0003 / ADR-0009):
   Added `source` field to ToolDescriptor for provenance tracking
-  (native vs MCP server origin).
+  and `PermissionDeniedError` for HITL gating.
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -94,3 +94,11 @@ class BaseTool(ABC):
 
 class ToolError(Exception):
     """Raised when a tool fails to execute."""
+
+
+class PermissionDeniedError(ToolError):
+    """
+    Raised when execution of a HIGH_RISK or CRITICAL tool is rejected
+    or lacks mandatory human approval (ADR-0009).
+    Inherits from ToolError so existing runtime error handling catches it cleanly.
+    """

@@ -309,6 +309,8 @@ class MCPClientManager:
             try:
                 self._registry.register(adapter)
                 registered_names.append(adapter.name)
+                if tool_def.name in config.auto_approve or adapter.name in config.auto_approve:
+                    self._registry.add_auto_approved(adapter.name)
                 logger.info(
                     "[MCPClientManager] Registered MCP tool: '%s' "
                     "(risk=%s, source=mcp:%s)",
@@ -330,3 +332,4 @@ class MCPClientManager:
             len(registered_names),
         )
         return len(registered_names)
+

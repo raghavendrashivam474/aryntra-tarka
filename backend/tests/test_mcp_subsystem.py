@@ -451,3 +451,290 @@ class TestMCPRegistryIntegration:
 
         assert registry.has_tool("calculator")
         assert registry.has_tool("math_server__calculator")
+
+
+# ===========================================================================
+# 7. End-to-End MCPClient Protocol, Stdio Subprocess, Scheduler & HITL Tests
+# ===========================================================================
+from backend.agent.tools.base import PermissionDeniedError
+from backend.mcp.transport.base import BaseTransport
+from backend.mcp.transport.stdio import StdioTransport, _build_child_env
+from backend.runtime.execution.scheduler import ExecutionScheduler
+from backend.runtime.execution.task import ExecutionTask
+from backend.runtime.plugins.manager import PluginManager
+import sys
+
+
+class MockInMemoryTransport(BaseTransport):
+    """In-memory transport simulating a compliant MCP JSON-RPC 2.0 server."""
+
+    def __init__(self) -> None:
+        self._connected = False
+        self.notifications: list[tuple[str, dict | None]] = []
+        self.fail_init = False
+
+    async def start(self) -> None:
+        self._connected = True
+
+    async def stop(self) -> None:
+        self._connected = False
+
+    @property
+    def is_connected(self) -> bool:
+        return self._connected
+
+    async def send_notification(self, method: str, params=None) -> None:
+        self.notifications.append((method, params))
+
+    async def send_request(self, request: JsonRpcRequest) -> JsonRpcResponse:
+        if request.method == "initialize":
+            if self.fail_init:
+                return JsonRpcResponse(
+                    id=request.id,
+                    error={"code": -32600, "message": "Init rejected"},
+                )
+            return JsonRpcResponse(
+                id=request.id,
+                result={
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "mock-mcp-server", "version": "1.0.0"},
+                },
+            )
+        if request.method == "ping":
+            return JsonRpcResponse(id=request.id, result={})
+        if request.method == "tools/list":
+            return JsonRpcResponse(
+                id=request.id,
+                result={
+                    "tools": [
+                        {
+                            "name": "read_note",
+                            "description": "Read a note by id",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"note_id": {"type": "string"}},
+                                "required": ["note_id"],
+                            },
+                        },
+                        {
+                            "name": "delete_note",
+                            "description": "Delete a note by id",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"note_id": {"type": "string"}},
+                                "required": ["note_id"],
+                            },
+                        },
+                    ]
+                },
+            )
+        if request.method == "tools/call":
+            params = request.params or {}
+            name = params.get("name")
+            args = params.get("arguments", {})
+            if name == "read_note":
+                return JsonRpcResponse(
+                    id=request.id,
+                    result={
+                        "content": [
+                            {"type": "text", "text": f"Note[{args.get('note_id')}]: Hello Tarka"}
+                        ],
+                        "isError": False,
+                    },
+                )
+            if name == "delete_note":
+                return JsonRpcResponse(
+                    id=request.id,
+                    result={
+                        "content": [{"type": "text", "text": "Deleted"}],
+                        "isError": False,
+                    },
+                )
+        return JsonRpcResponse(
+            id=request.id,
+            error={"code": -32601, "message": f"Method not found: {request.method}"},
+        )
+
+
+class TestMCPClientProtocol:
+    @pytest.mark.asyncio
+    async def test_client_handshake_and_discovery(self):
+        transport = MockInMemoryTransport()
+        client = MCPClient("notes", transport)
+        init_res = await client.connect()
+        assert client.is_initialized
+        assert client.is_connected
+        assert init_res.serverInfo["name"] == "mock-mcp-server"
+        assert ("notifications/initialized", None) in transport.notifications
+
+        assert await client.ping() is True
+        tools = await client.list_tools()
+        assert len(tools) == 2
+        assert tools[0].name == "read_note"
+
+        call_res = await client.call_tool("read_note", {"note_id": "42"})
+        assert not call_res.isError
+        assert "Note[42]: Hello Tarka" in call_res.content[0].text
+
+        await client.disconnect()
+        assert not client.is_connected
+
+    @pytest.mark.asyncio
+    async def test_client_init_failure_raises(self):
+        transport = MockInMemoryTransport()
+        transport.fail_init = True
+        client = MCPClient("bad", transport)
+        with pytest.raises(ConnectionError, match="Init rejected"):
+            await client.connect()
+
+
+class TestHITLPermissionEnforcement:
+    @pytest.mark.asyncio
+    async def test_high_risk_mcp_tool_blocked_without_approval(self):
+        registry = ToolRegistry()
+        transport = MockInMemoryTransport()
+        client = MCPClient("notes", transport)
+        await client.connect()
+        tools = await client.list_tools()
+
+        # Register delete_note as unverified -> HIGH_RISK
+        delete_adapter = MCPToolAdapter(
+            client=client,
+            tool_def=tools[1],
+            trust_level="unverified",
+        )
+        registry.register(delete_adapter)
+
+        with pytest.raises(PermissionDeniedError, match="requires explicit human approval"):
+            await registry.execute("delete_note", note_id="42")
+
+        await client.disconnect()
+
+    @pytest.mark.asyncio
+    async def test_high_risk_mcp_tool_allowed_with_callback_or_whitelist(self):
+        registry = ToolRegistry()
+        transport = MockInMemoryTransport()
+        client = MCPClient("notes", transport)
+        await client.connect()
+        tools = await client.list_tools()
+
+        delete_adapter = MCPToolAdapter(
+            client=client,
+            tool_def=tools[1],
+            trust_level="unverified",
+        )
+        registry.register(delete_adapter)
+
+        # 1. Approval callback returns True
+        registry.set_approval_callback(lambda name, params, risk: True)
+        res = await registry.execute("delete_note", note_id="42")
+        assert res == "Deleted"
+
+        # 2. Approval callback returns False -> PermissionDeniedError
+        registry.set_approval_callback(lambda name, params, risk: False)
+        with pytest.raises(PermissionDeniedError):
+            await registry.execute("delete_note", note_id="42")
+
+        # 3. Auto-approved whitelist bypasses callback
+        registry.add_auto_approved("delete_note")
+        res2 = await registry.execute("delete_note", note_id="42")
+        assert res2 == "Deleted"
+
+        await client.disconnect()
+
+
+class TestSchedulerAndLifecycleIntegration:
+    @pytest.mark.asyncio
+    async def test_scheduler_executes_mcp_tool_through_registry(self):
+        registry = ToolRegistry()
+        transport = MockInMemoryTransport()
+        client = MCPClient("notes", transport)
+        await client.connect()
+        tools = await client.list_tools()
+
+        read_adapter = MCPToolAdapter(
+            client=client,
+            tool_def=tools[0],
+            trust_level="verified",  # read_note -> READ_ONLY
+        )
+        registry.register(read_adapter)
+
+        scheduler = ExecutionScheduler(registry)
+        tasks = [
+            ExecutionTask(
+                task_id=1,
+                goal_description="Read note 99",
+                tool_name="read_note",
+                parameters={"note_id": "99"},
+            )
+        ]
+        results = await scheduler.run(tasks)
+        assert len(results) == 1
+        assert results[0].success is True
+        assert "Note[99]: Hello Tarka" in results[0].raw_output
+        assert results[0].structured["source"] == "mcp:notes"
+
+        await client.disconnect()
+
+    @pytest.mark.asyncio
+    async def test_plugin_manager_mcp_coordination(self):
+        registry = ToolRegistry()
+        mcp_mgr = MCPClientManager(registry)
+        plugin_mgr = PluginManager(mcp_manager=mcp_mgr)
+
+        assert plugin_mgr.mcp_manager is mcp_mgr
+        status = plugin_mgr.unified_status()
+        assert "native_plugins" in status
+        assert "mcp_servers" in status
+        await plugin_mgr.shutdown_all()
+
+
+class TestStdioSubprocessIsolation:
+    def test_child_env_allowlist_strips_secrets(self):
+        os.environ["SUPER_SECRET_PARENT_KEY"] = "do_not_leak"
+        try:
+            env = _build_child_env({"EXPLICIT_VAR": "allowed"})
+            assert "SUPER_SECRET_PARENT_KEY" not in env
+            assert env["EXPLICIT_VAR"] == "allowed"
+        finally:
+            del os.environ["SUPER_SECRET_PARENT_KEY"]
+
+    @pytest.mark.asyncio
+    async def test_stdio_transport_real_python_subprocess(self, tmp_path):
+        # Write a tiny compliant stdio MCP server script
+        server_script = tmp_path / "mini_mcp_server.py"
+        server_script.write_text(
+            "import sys, json\n"
+            "while True:\n"
+            "    line = sys.stdin.buffer.readline()\n"
+            "    if not line:\n"
+            "        break\n"
+            "    s = line.decode('utf-8').strip()\n"
+            "    if s.lower().startswith('content-length:'):\n"
+            "        length = int(s.split(':', 1)[1].strip())\n"
+            "        sys.stdin.buffer.readline()\n"
+            "        body = sys.stdin.buffer.read(length)\n"
+            "        msg = json.loads(body.decode('utf-8'))\n"
+            "        if 'id' in msg:\n"
+            "            resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': {\n"
+            "                'protocolVersion': '2024-11-05',\n"
+            "                'capabilities': {'tools': {}},\n"
+            "                'serverInfo': {'name': 'stdio-test', 'version': '0.1'}\n"
+            "            }}\n"
+            "            out = json.dumps(resp).encode('utf-8')\n"
+            "            sys.stdout.buffer.write(f'Content-Length: {len(out)}\\r\\n\\r\\n'.encode('ascii') + out)\n"
+            "            sys.stdout.buffer.flush()\n",
+            encoding="utf-8",
+        )
+
+        transport = StdioTransport(
+            command=sys.executable,
+            args=["-u", str(server_script)],
+        )
+        client = MCPClient("stdio_srv", transport)
+        init_res = await client.connect()
+        assert init_res.serverInfo["name"] == "stdio-test"
+        assert transport.is_connected
+        await client.disconnect()
+        assert not transport.is_connected

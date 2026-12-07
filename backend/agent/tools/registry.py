@@ -1,15 +1,18 @@
-"""
+﻿"""
 agent/tools/registry.py
 Central authoritative tool registry for Aryntra Tarka.
-
 T-MCP-02 (ADR-0002):
     Designated as the sole authoritative capability registry.
     Extended with schema discovery methods (get_tool_schema,
     get_all_tool_schemas, get_schemas_by_names) emitting standard
     JSON Schema Draft 7 ToolDescriptor objects.
+T-MCP-04 (ADR-0003):
+    Added unregister(), validate_input(), and source-aware
+    registration for MCP tool lifecycle management.
 """
 import asyncio
 from typing import Any
+
 from backend.utils.logger import get_logger
 from backend.agent.tools.base import BaseTool, ToolDescriptor, ToolError
 
@@ -27,6 +30,9 @@ class ToolRegistry:
         self._tools: dict[str, BaseTool] = {}
         logger.debug("ToolRegistry initialised")
 
+    # ------------------------------------------------------------------
+    # Registration
+    # ------------------------------------------------------------------
     def register(self, tool: BaseTool) -> None:
         """
         Register a tool instance.
@@ -38,6 +44,38 @@ class ToolRegistry:
         self._tools[tool.name] = tool
         logger.info("Tool registered: '%s'", tool.name)
 
+    def unregister(self, name: str) -> bool:
+        """
+        Remove a tool from the registry by name.
+        Returns True if the tool was found and removed, False otherwise.
+        Used by MCPClientManager when a server disconnects or
+        a tool is removed from a live MCP server.
+        """
+        if name not in self._tools:
+            logger.warning("Cannot unregister unknown tool: '%s'", name)
+            return False
+        del self._tools[name]
+        logger.info("Tool unregistered: '%s'", name)
+        return True
+
+    def unregister_by_source(self, source_prefix: str) -> int:
+        """
+        Remove all tools whose descriptor source starts with the given prefix.
+        Useful for cleaning up all tools from a disconnected MCP server.
+        Returns the number of tools removed.
+        """
+        to_remove = [
+            name for name, tool in self._tools.items()
+            if tool.get_schema().source.startswith(source_prefix)
+        ]
+        for name in to_remove:
+            del self._tools[name]
+            logger.info("Tool unregistered (source=%s): '%s'", source_prefix, name)
+        return len(to_remove)
+
+    # ------------------------------------------------------------------
+    # Lookup
+    # ------------------------------------------------------------------
     def get(self, name: str) -> BaseTool:
         """
         Retrieve a tool by name.
@@ -60,6 +98,9 @@ class ToolRegistry:
         """Return True if a tool with this name is registered."""
         return name in self._tools
 
+    # ------------------------------------------------------------------
+    # Schema discovery
+    # ------------------------------------------------------------------
     def get_tool_schema(self, name: str) -> ToolDescriptor:
         """
         Retrieve the JSON Schema Draft 7 ToolDescriptor for a registered tool.
@@ -85,6 +126,66 @@ class ToolRegistry:
         """
         return [self.get_tool_schema(name) for name in names]
 
+    # ------------------------------------------------------------------
+    # Input validation
+    # ------------------------------------------------------------------
+    def validate_input(self, name: str, params: dict[str, Any]) -> list[str]:
+        """
+        Validate parameters against the tool's JSON Schema Draft 7 descriptor.
+        Returns a list of validation error strings (empty if valid).
+        Uses basic structural checks without external jsonschema dependency.
+        """
+        try:
+            descriptor = self.get_tool_schema(name)
+        except ToolError as exc:
+            return [str(exc)]
+
+        errors: list[str] = []
+        schema = descriptor.parameters
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+
+        # Check required fields
+        for req in required:
+            if req not in params:
+                errors.append(f"Missing required parameter: '{req}'")
+
+        # Check for unknown parameters
+        for key in params:
+            if key not in properties:
+                errors.append(f"Unknown parameter: '{key}'")
+
+        # Basic type checks
+        for key, value in params.items():
+            if key in properties:
+                expected_type = properties[key].get("type")
+                if expected_type and not self._type_matches(value, expected_type):
+                    errors.append(
+                        f"Parameter '{key}' expected type '{expected_type}', "
+                        f"got '{type(value).__name__}'"
+                    )
+
+        return errors
+
+    @staticmethod
+    def _type_matches(value: Any, expected: str) -> bool:
+        """Basic JSON Schema type matching."""
+        type_map = {
+            "string": str,
+            "integer": int,
+            "number": (int, float),
+            "boolean": bool,
+            "array": list,
+            "object": dict,
+        }
+        py_type = type_map.get(expected)
+        if py_type is None:
+            return True  # Unknown type — pass through
+        return isinstance(value, py_type)
+
+    # ------------------------------------------------------------------
+    # Execution
+    # ------------------------------------------------------------------
     async def execute(self, name: str, **kwargs: Any) -> str:
         """
         Find a tool by name and execute it.

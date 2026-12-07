@@ -1,10 +1,12 @@
-"""
+﻿"""
 agent/tools/base.py
 Abstract base class for all agent tools.
-
 T-MCP-02 (ADR-0002 / ADR-0009):
   Extended with JSON Schema Draft 7 ToolDescriptor, RiskLevel,
   and get_schema() for LLM tool calling and MCP compatibility.
+T-MCP-04 (ADR-0003):
+  Added `source` field to ToolDescriptor for provenance tracking
+  (native vs MCP server origin).
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -35,6 +37,7 @@ class ToolDescriptor:
     })
     risk_level: RiskLevel = RiskLevel.LOW_RISK
     timeout_seconds: float = 30.0
+    source: str = "native"
 
 
 class BaseTool(ABC):
